@@ -19,6 +19,11 @@
 >
 > 欢迎在 [Issues](../../issues) 提出你的使用场景、功能需求或改进建议，也非常欢迎提交 Pull Request 一起开发。**如果你使用苹果或华为 HarmonyOS NEXT，也欢迎在 Issue 中表达需求**；如果需求足够多，后续可以尝试探索其他平台。
 
+> [!NOTE]
+> **关于回复速度与联系作者**
+>
+> 我可能无法及时回复 GitHub Issue。提交 Issue 仍然非常有帮助，我会尽量查看；如果你有重要反馈、合作意向，或希望直接联系作者，建议发送邮件至 [2026003061@mails.cust.edu.cn](mailto:2026003061@mails.cust.edu.cn) 或 [2705509583@qq.com](mailto:2705509583@qq.com)。
+
 > [!IMPORTANT]
 > **适用范围：Android 手机之间。** 当前支持 Android 6.0 及以上版本，已在 Android 10（HONOR）与 Android 16（REDMI / 澎湃 OS 3）真机上验证。暂不支持 iOS、HarmonyOS NEXT、Windows 或 macOS 客户端。
 
@@ -139,6 +144,8 @@
 - 提交 Pull Request，直接参与功能开发或机型适配。
 
 开发与提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。提交日志或截图前，请隐藏配对码、个人通知、IP 地址和中继地址。
+
+> **联系说明：** 作者可能无法及时回复所有 Issue。如果需要直接联系或发送重要反馈，请优先通过邮件联系 [2026003061@mails.cust.edu.cn](mailto:2026003061@mails.cust.edu.cn) 或 [2705509583@qq.com](mailto:2705509583@qq.com)。
 
 ## 从源码构建
 
