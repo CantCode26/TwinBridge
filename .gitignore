@@ -1,0 +1,30 @@
+# Gradle and Android Studio
+.gradle/
+.idea/
+*.iml
+local.properties
+
+# Build output
+build/
+app/build/
+**/build/
+*.apk
+*.aab
+*.idsig
+*.apks
+
+# Local signing material
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Python helper cache
+__pycache__/
+*.pyc
