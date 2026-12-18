@@ -32,7 +32,7 @@ public final class MessageHistoryStore {
         long receivedAt;
 
         boolean isDismiss() {
-            return "dismiss".equals(action);
+            return "recall".equals(action);
         }
 
         boolean isConversationMessage() {
@@ -55,7 +55,8 @@ public final class MessageHistoryStore {
             boolean filtered = false;
             for (int index = entries.size() - 1; index >= 0; index--) {
                 Entry entry = entries.get(index);
-                if (NotificationNoiseFilter.isNoiseStored(context, entry.packageName,
+                if ("dismiss".equals(entry.action)
+                        || NotificationNoiseFilter.isNoiseStored(context, entry.packageName,
                         entry.appName, entry.title, entry.body, entry.kind)) {
                     entries.remove(index);
                     filtered = true;
@@ -80,6 +81,16 @@ public final class MessageHistoryStore {
         synchronized (LOCK) {
             SharedPreferences preferences = context.getSharedPreferences(SyncEngine.PREFS, Context.MODE_PRIVATE);
             List<Entry> entries = load(preferences, KEY_RECEIVED_HISTORY);
+            boolean filtered = false;
+            for (int index = entries.size() - 1; index >= 0; index--) {
+                if ("dismiss".equals(entries.get(index).action)) {
+                    entries.remove(index);
+                    filtered = true;
+                }
+            }
+            if (filtered) {
+                save(preferences, KEY_RECEIVED_HISTORY, entries);
+            }
             if (entries.isEmpty()) {
                 Entry legacy = legacyReceived(preferences);
                 if (legacy != null) {
@@ -139,16 +150,36 @@ public final class MessageHistoryStore {
             List<Entry> entries = load(preferences, KEY_RECEIVED_HISTORY);
             Entry entry = new Entry();
             entry.id = TextUtils.isEmpty(eventId) ? UUID.randomUUID().toString() : eventId;
-            entry.action = "dismiss";
+            entry.action = "recall";
             entry.slot = slot;
             entry.packageName = safe(packageName);
             entry.appName = safe(appName, "通知");
-            entry.kind = "dismiss";
+            entry.kind = "recall";
             entry.title = "撤回消息";
-            entry.body = "对方撤回了一条" + entry.appName + "通知";
+            entry.body = "对方撤回了一条" + entry.appName + "消息";
             entry.time = time > 0L ? time : receivedAt;
             entry.receivedAt = receivedAt;
             prependAndSave(preferences, KEY_RECEIVED_HISTORY, entries, entry);
+        }
+    }
+
+    static void addLocalRecall(Context context, String eventId, int slot, String packageName,
+                               String appName, long time) {
+        synchronized (LOCK) {
+            SharedPreferences preferences = context.getSharedPreferences(ProbeNotificationListener.PREFS, Context.MODE_PRIVATE);
+            List<Entry> entries = load(preferences, KEY_LOCAL_HISTORY);
+            Entry entry = new Entry();
+            entry.id = TextUtils.isEmpty(eventId) ? UUID.randomUUID().toString() : eventId;
+            entry.action = "recall";
+            entry.slot = slot;
+            entry.packageName = safe(packageName);
+            entry.appName = safe(appName, "通知");
+            entry.kind = "recall";
+            entry.title = "撤回消息";
+            entry.body = "对方撤回了一条" + entry.appName + "消息";
+            entry.time = time > 0L ? time : System.currentTimeMillis();
+            entry.receivedAt = System.currentTimeMillis();
+            prependAndSave(preferences, KEY_LOCAL_HISTORY, entries, entry);
         }
     }
 
@@ -250,17 +281,19 @@ public final class MessageHistoryStore {
         }
         String legacyAction = preferences.getString(SyncEngine.KEY_LAST_RECEIVED_ACTION, "收到事件");
         boolean dismiss = legacyAction != null && legacyAction.contains("撤回");
+        if (dismiss) {
+            // Older versions mislabeled every cleared notification as a recall.
+            return null;
+        }
         Entry entry = new Entry();
         entry.id = "legacy-received-" + time;
-        entry.action = dismiss ? "dismiss" : "notify";
+        entry.action = "notify";
         entry.slot = 0;
         entry.packageName = "";
-        entry.appName = preferences.getString(SyncEngine.KEY_LAST_RECEIVED_APP, dismiss ? "通知" : "未知应用");
-        entry.kind = dismiss ? "dismiss" : "message";
-        entry.title = dismiss ? "撤回消息" : preferences.getString(SyncEngine.KEY_LAST_RECEIVED_TITLE, "");
-        entry.body = dismiss
-                ? "对方撤回了一条" + entry.appName + "通知"
-                : preferences.getString(SyncEngine.KEY_LAST_RECEIVED_BODY, "");
+        entry.appName = preferences.getString(SyncEngine.KEY_LAST_RECEIVED_APP, "未知应用");
+        entry.kind = "message";
+        entry.title = preferences.getString(SyncEngine.KEY_LAST_RECEIVED_TITLE, "");
+        entry.body = preferences.getString(SyncEngine.KEY_LAST_RECEIVED_BODY, "");
         entry.time = time;
         entry.receivedAt = time;
         return entry;

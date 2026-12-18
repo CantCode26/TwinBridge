@@ -17,6 +17,9 @@ import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Diagnostic listener. It keeps only the most recent third-party notification
  * in this app's private preferences for local display; nothing leaves the phone.
@@ -118,15 +121,27 @@ public final class ProbeNotificationListener extends NotificationListenerService
             captureInto(editor, sbn, now);
             editor.apply();
             SharedPreferences captured = preferences();
-            MessageHistoryStore.addLocal(
-                    getApplicationContext(),
-                    captured.getInt(KEY_CAPTURE_SLOT, 0),
-                    captured.getString(KEY_CAPTURE_PACKAGE, sbn.getPackageName()),
-                    captured.getString(KEY_CAPTURE_LABEL, "未知应用"),
-                    captured.getString(KEY_CAPTURE_KIND, "message"),
-                    captured.getString(KEY_CAPTURE_TITLE, ""),
-                    captured.getString(KEY_CAPTURE_BODY, ""),
-                    now);
+            String capturedTitle = captured.getString(KEY_CAPTURE_TITLE, "");
+            String capturedBody = captured.getString(KEY_CAPTURE_BODY, "");
+            if (SyncEngine.isRecallNotification(sbn.getPackageName(), capturedTitle, capturedBody)) {
+                MessageHistoryStore.addLocalRecall(
+                        getApplicationContext(),
+                        null,
+                        captured.getInt(KEY_CAPTURE_SLOT, 0),
+                        captured.getString(KEY_CAPTURE_PACKAGE, sbn.getPackageName()),
+                        captured.getString(KEY_CAPTURE_LABEL, "通知"),
+                        now);
+            } else {
+                MessageHistoryStore.addLocal(
+                        getApplicationContext(),
+                        captured.getInt(KEY_CAPTURE_SLOT, 0),
+                        captured.getString(KEY_CAPTURE_PACKAGE, sbn.getPackageName()),
+                        captured.getString(KEY_CAPTURE_LABEL, "未知应用"),
+                        captured.getString(KEY_CAPTURE_KIND, "message"),
+                        capturedTitle,
+                        capturedBody,
+                        now);
+            }
             if (SyncEngine.shouldSyncNotification(getApplicationContext(), sbn)) {
                 SyncEngine.publishLatestCaptureAsync(getApplicationContext());
             }
@@ -160,23 +175,25 @@ public final class ProbeNotificationListener extends NotificationListenerService
         }
     }
 
-    static void resendActiveNotificationsAsync(Context context) {
+    static void resendActiveNotificationsAsync(Context context, String requestId) {
         final Context app = context.getApplicationContext();
+        final String finalRequestId = requestId == null ? "" : requestId;
         final ProbeNotificationListener listener = activeInstance;
         if (listener == null) {
             SyncEngine.recordResendResult(app, 0);
+            SyncEngine.publishResendResultAsync(app, finalRequestId, 0);
             return;
         }
         new Handler(Looper.getMainLooper()).post(new Runnable() {
             @Override
             public void run() {
-                listener.resendActiveNotifications(app);
+                listener.resendActiveNotifications(app, finalRequestId);
             }
         });
     }
 
-    private void resendActiveNotifications(Context app) {
-        int resent = 0;
+    private void resendActiveNotifications(Context app, String requestId) {
+        List<SyncEngine.RescanItem> items = new ArrayList<>();
         try {
             StatusBarNotification[] active = getActiveNotifications();
             if (active != null) {
@@ -190,22 +207,28 @@ public final class ProbeNotificationListener extends NotificationListenerService
                     Bundle extras = notification == null ? null : notification.extras;
                     String title = limit(charSequence(extras, Notification.EXTRA_TITLE), 300);
                     String body = limit(extractBody(extras), 1200);
-                    SyncEngine.publishRescannedNotificationAsync(
-                            app,
+                    if (title.length() == 0) {
+                        title = "（未提供标题）";
+                    }
+                    if (body.length() == 0) {
+                        body = "（未提供正文或系统隐藏了正文）";
+                    }
+                    items.add(new SyncEngine.RescanItem(
                             sbn.getPackageName(),
                             appLabel(sbn.getPackageName()),
                             SyncEngine.classifyNotification(app, sbn),
                             title,
                             body,
                             sbn.getKey(),
-                            sbn.getPostTime());
-                    resent++;
+                            sbn.getPostTime()));
                 }
             }
         } catch (Throwable ignored) {
             // A bind race should not crash the listener service.
         }
-        SyncEngine.recordResendResult(app, resent);
+        SyncEngine.publishRescannedBatchAsync(app, items);
+        SyncEngine.recordResendResult(app, items.size());
+        SyncEngine.publishResendResultAsync(app, requestId, items.size());
     }
 
     private void recordHeartbeat() {
@@ -246,15 +269,27 @@ public final class ProbeNotificationListener extends NotificationListenerService
             editor.putInt(KEY_RECOVERED_COUNT, preferences.getInt(KEY_RECOVERED_COUNT, 0) + 1);
             editor.apply();
             SharedPreferences captured = preferences();
-            MessageHistoryStore.addLocal(
-                    getApplicationContext(),
-                    captured.getInt(KEY_CAPTURE_SLOT, 0),
-                    captured.getString(KEY_CAPTURE_PACKAGE, latest.getPackageName()),
-                    captured.getString(KEY_CAPTURE_LABEL, "未知应用"),
-                    captured.getString(KEY_CAPTURE_KIND, "message"),
-                    captured.getString(KEY_CAPTURE_TITLE, ""),
-                    captured.getString(KEY_CAPTURE_BODY, ""),
-                    System.currentTimeMillis());
+            String recoveredTitle = captured.getString(KEY_CAPTURE_TITLE, "");
+            String recoveredBody = captured.getString(KEY_CAPTURE_BODY, "");
+            if (SyncEngine.isRecallNotification(latest.getPackageName(), recoveredTitle, recoveredBody)) {
+                MessageHistoryStore.addLocalRecall(
+                        getApplicationContext(),
+                        null,
+                        captured.getInt(KEY_CAPTURE_SLOT, 0),
+                        captured.getString(KEY_CAPTURE_PACKAGE, latest.getPackageName()),
+                        captured.getString(KEY_CAPTURE_LABEL, "通知"),
+                        System.currentTimeMillis());
+            } else {
+                MessageHistoryStore.addLocal(
+                        getApplicationContext(),
+                        captured.getInt(KEY_CAPTURE_SLOT, 0),
+                        captured.getString(KEY_CAPTURE_PACKAGE, latest.getPackageName()),
+                        captured.getString(KEY_CAPTURE_LABEL, "未知应用"),
+                        captured.getString(KEY_CAPTURE_KIND, "message"),
+                        recoveredTitle,
+                        recoveredBody,
+                        System.currentTimeMillis());
+            }
         } catch (Throwable ignored) {
             // Recovery is best-effort; live callbacks remain the primary path.
         }

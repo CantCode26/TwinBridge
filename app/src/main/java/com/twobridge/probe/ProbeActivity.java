@@ -85,6 +85,7 @@ public final class ProbeActivity extends Activity {
     private LinearLayout localHistoryContainer;
     private String localHistorySignature = "";
     private final Set<String> expandedConversationKeys = new HashSet<>();
+    private TextView operationStatusView;
 
     private TextView fileStatusView;
     private LinearLayout peerListContainer;
@@ -299,7 +300,7 @@ public final class ProbeActivity extends Activity {
                     Toast.makeText(ProbeActivity.this, "请先到“设备”页设置配对码。", Toast.LENGTH_LONG).show();
                 } else {
                     SyncEngine.requestResendAsync(ProbeActivity.this);
-                    Toast.makeText(ProbeActivity.this, "已请求另一端重新扫描未读通知，请稍候查看。", Toast.LENGTH_LONG).show();
+                    Toast.makeText(ProbeActivity.this, "已请求另一端重发，回执会显示在下方。", Toast.LENGTH_LONG).show();
                 }
             }
         }));
@@ -317,11 +318,15 @@ public final class ProbeActivity extends Activity {
                 if (capture.getLong(ProbeNotificationListener.KEY_CAPTURE_TIME, 0L) == 0L) {
                     Toast.makeText(ProbeActivity.this, "还没有捕获到第三方通知。", Toast.LENGTH_LONG).show();
                 } else {
-                    SyncEngine.publishLatestCaptureAsync(ProbeActivity.this);
-                    Toast.makeText(ProbeActivity.this, "已提交最近捕获的通知。", Toast.LENGTH_SHORT).show();
+                    SyncEngine.publishLatestCaptureManualAsync(ProbeActivity.this);
+                    Toast.makeText(ProbeActivity.this, "已提交重发，回执会显示在下方。", Toast.LENGTH_LONG).show();
                 }
             }
         }));
+
+        content.addView(sectionLabel("操作回执"));
+        operationStatusView = createTextCard("等待操作…");
+        content.addView(operationStatusView);
 
         content.addView(smallNote("点击板块卡片展开最多 10 张一级卡片；微信和 QQ 的同一会话只占一张并显示该会话最新消息，再点这张会话卡片可展开最多 10 条消息。系统权限提示、常驻服务等噪音通知会自动从“本机最近捕获”中剔除。对方撤回时，原消息与“撤回消息”动作分别保留。"));
         return wrapScroll(content);
@@ -532,6 +537,29 @@ public final class ProbeActivity extends Activity {
         }
         refreshHistoryCard(false);
         refreshHistoryCard(true);
+        refreshOperationStatus();
+    }
+
+    private void refreshOperationStatus() {
+        if (operationStatusView == null) {
+            return;
+        }
+        SharedPreferences sync = getSharedPreferences(SyncEngine.PREFS, MODE_PRIVATE);
+        String sendState = sync.getString(SyncEngine.KEY_LAST_SEND_STATE, "尚未发送");
+        String sendDetail = sync.getString(SyncEngine.KEY_LAST_SEND_DETAIL, "");
+        long sendAt = sync.getLong(SyncEngine.KEY_LAST_SEND_AT, 0L);
+        long requestedAt = sync.getLong(SyncEngine.KEY_RESEND_REQUESTED_AT, 0L);
+        long resultAt = sync.getLong(SyncEngine.KEY_RESEND_RESULT_AT, 0L);
+        String scanResult = resultAt > 0L
+                ? sync.getInt(SyncEngine.KEY_RESEND_RESULT_COUNT, 0) + " 条未读 · " + formatTime(resultAt)
+                : requestedAt > 0L ? "等待另一端响应" : "无";
+        operationStatusView.setText(
+                "最近发送   " + sendState
+                        + (TextUtils.isEmpty(sendDetail) ? "" : " · " + limit(sendDetail, 80))
+                        + "\n发送时间   " + formatTime(sendAt)
+                        + "\n刷新请求   " + formatTime(requestedAt)
+                        + "\n扫描回执   " + scanResult
+                        + "\n最近轮询   " + formatTime(sync.getLong(SyncEngine.KEY_RELAY_LAST_POLL_AT, 0L)));
     }
 
     private View createExpandableHistoryCard(final boolean localHistory) {
@@ -982,6 +1010,11 @@ public final class ProbeActivity extends Activity {
                 && guardHeartbeat > 0L && now - guardHeartbeat < 60_000L;
         String relayState = sync.getString(SyncEngine.KEY_RELAY_STATE, "未启动");
         boolean relayConnected = "已连接".equals(relayState);
+        long resendRequestedAt = sync.getLong(SyncEngine.KEY_RESEND_REQUESTED_AT, 0L);
+        long resendResultAt = sync.getLong(SyncEngine.KEY_RESEND_RESULT_AT, 0L);
+        String resendResult = resendResultAt > 0L
+                ? sync.getInt(SyncEngine.KEY_RESEND_RESULT_COUNT, 0) + " 条 · " + formatTime(resendResultAt)
+                : resendRequestedAt > 0L ? "等待另一端响应" : "无";
         deviceOverviewView.setText(
                 "中继连接   " + relayState + "\n"
                         + "通知监听   " + (listenerFresh ? "正常" : "异常或未授权") + "\n"
@@ -996,12 +1029,14 @@ public final class ProbeActivity extends Activity {
                         + "中继地址   " + SyncEngine.getRelayUrl(this) + "\n"
                         + "详情   " + limit(sync.getString(SyncEngine.KEY_RELAY_DETAIL, "等待后台服务"), 100) + "\n"
                         + "更新时间   " + formatTime(relayTime) + "\n"
+                        + "最近轮询   " + formatTime(sync.getLong(SyncEngine.KEY_RELAY_LAST_POLL_AT, 0L)) + "\n"
                         + "前台服务   " + (guardFresh ? "运行中" : "未运行") + "\n"
                         + "电池优化   " + (isIgnoringBatteryOptimizations() ? "已忽略" : "未忽略") + "\n"
-                        + "最近发送   " + sync.getString(SyncEngine.KEY_LAST_SEND_STATE, "尚未发送") + "\n"
-                        + "刷新请求   " + formatTime(sync.getLong(SyncEngine.KEY_RESEND_REQUESTED_AT, 0L)) + "\n"
-                        + "另一端重发   " + sync.getInt(SyncEngine.KEY_RESEND_COUNT, 0) + " 条 · "
-                        + formatTime(sync.getLong(SyncEngine.KEY_RESEND_HANDLED_AT, 0L)));
+                        + "最近发送   " + sync.getString(SyncEngine.KEY_LAST_SEND_STATE, "尚未发送")
+                        + (TextUtils.isEmpty(sync.getString(SyncEngine.KEY_LAST_SEND_DETAIL, "")) ? ""
+                        : " · " + limit(sync.getString(SyncEngine.KEY_LAST_SEND_DETAIL, ""), 70)) + "\n"
+                        + "刷新请求   " + formatTime(resendRequestedAt) + "\n"
+                        + "扫描结果   " + resendResult);
     }
 
     private void openFilePicker(String peerId) {

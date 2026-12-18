@@ -8,6 +8,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Telephony;
@@ -29,6 +33,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -63,11 +68,16 @@ public final class SyncEngine {
     static final String KEY_LAST_RECEIVED_ORIGIN = "last_received_origin";
     static final String KEY_LAST_RECEIVED_AT = "last_received_at";
     static final String KEY_LAST_NTFY_ID = "last_ntfy_id";
+    static final String KEY_LAST_NTFY_TIME = "last_ntfy_time";
     static final String KEY_RELAY_URL = "relay_url";
     static final String KEY_CUSTOM_DEVICE_NAME = "custom_device_name";
     static final String KEY_RESEND_REQUESTED_AT = "resend_requested_at";
     static final String KEY_RESEND_HANDLED_AT = "resend_handled_at";
     static final String KEY_RESEND_COUNT = "resend_count";
+    static final String KEY_RESEND_RESULT_COUNT = "resend_result_count";
+    static final String KEY_RESEND_RESULT_AT = "resend_result_at";
+    static final String KEY_RELAY_LAST_FRAME_AT = "relay_last_frame_at";
+    static final String KEY_RELAY_LAST_POLL_AT = "relay_last_poll_at";
 
     private static final String DEFAULT_BASE_URL = "https://ntfy.sh";
     private static final String ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -76,8 +86,13 @@ public final class SyncEngine {
     private static final String MIRROR_CHANNEL = "sync_mirror";
     private static final String SEEN_IDS = "seen_event_ids";
     private static final String DEVICE_ID = "local_device_id";
+    private static final String DEVICE_ID_VERSION = "local_device_id_version";
     private static final Object CACHE_LOCK = new Object();
     private static final Object SEEN_LOCK = new Object();
+    private static final Object PROCESS_LOCK = new Object();
+    private static final Object POLL_WAKE_LOCK = new Object();
+    private static final Object ID_LOCK = new Object();
+    private static final Object NETWORK_LOCK = new Object();
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private static Context appContext;
@@ -87,6 +102,10 @@ public final class SyncEngine {
     private static volatile String cachedCode;
     private static volatile String cachedTopic;
     private static volatile SecretKey cachedKey;
+    private static volatile boolean pollWakeRequested;
+    private static volatile long pollBoostUntil;
+    private static volatile long lastNetworkEventAt;
+    private static volatile boolean networkCallbackRegistered;
 
     static final class Config {
         final String code;
@@ -99,6 +118,27 @@ public final class SyncEngine {
             this.topic = topic;
             this.key = key;
             this.baseUrl = baseUrl;
+        }
+    }
+
+    static final class RescanItem {
+        final String packageName;
+        final String appName;
+        final String kind;
+        final String title;
+        final String body;
+        final String notificationKey;
+        final long postTime;
+
+        RescanItem(String packageName, String appName, String kind, String title, String body,
+                   String notificationKey, long postTime) {
+            this.packageName = packageName;
+            this.appName = appName;
+            this.kind = kind;
+            this.title = title;
+            this.body = body;
+            this.notificationKey = notificationKey;
+            this.postTime = postTime;
         }
     }
 
@@ -132,21 +172,95 @@ public final class SyncEngine {
             }, "TwinBridge-NtfySubscriber");
             thread.setDaemon(true);
             thread.start();
+
+            Thread pollThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    pollLoop();
+                }
+            }, "TwinBridge-NtfyPoller");
+            pollThread.setDaemon(true);
+            pollThread.start();
+
+            registerNetworkCallback(app);
+            DirectNotificationChannel.ensureStarted(app);
+        }
+    }
+
+    private static void registerNetworkCallback(Context app) {
+        if (networkCallbackRegistered) {
+            return;
+        }
+        networkCallbackRegistered = true;
+        lastNetworkEventAt = System.currentTimeMillis();
+        try {
+            ConnectivityManager manager = (ConnectivityManager) app.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null) {
+                networkCallbackRegistered = false;
+                return;
+            }
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+            manager.registerNetworkCallback(request, new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    handleNetworkChange("检测到可用网络");
+                }
+
+                @Override
+                public void onLost(Network network) {
+                    handleNetworkChange("网络已断开或切换");
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
+                    if (capabilities != null
+                            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        handleNetworkChange("默认网络已切换");
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            networkCallbackRegistered = false;
+        }
+    }
+
+    private static void handleNetworkChange(String reason) {
+        Context app = appContext;
+        if (app == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (NETWORK_LOCK) {
+            if (now - lastNetworkEventAt < 1200L) {
+                return;
+            }
+            lastNetworkEventAt = now;
+        }
+        disconnectActiveSubscription();
+        setRelayState(app, "准备重连", reason + "，正在重新连接中继");
+        wakePoller(16_000L);
+    }
+
+    private static void disconnectActiveSubscription() {
+        HttpURLConnection connection = activeSubscription;
+        if (connection != null) {
+            try {
+                connection.disconnect();
+            } catch (Throwable ignored) {
+                // The reader thread will reconnect on its own.
+            }
         }
     }
 
     static void restart(Context context) {
         Context app = init(context);
         clearConfigCache();
-        HttpURLConnection connection = activeSubscription;
-        if (connection != null) {
-            try {
-                connection.disconnect();
-            } catch (Throwable ignored) {
-                // The reader thread will reconnect using the new configuration.
-            }
-        }
+        disconnectActiveSubscription();
         setRelayState(app, "准备连接", "配对配置已更新");
+        wakePoller(0L);
         ensureStarted(app);
     }
 
@@ -204,9 +318,19 @@ public final class SyncEngine {
         String previousCode = preferences(app).getString(KEY_PAIR_CODE, "");
         SharedPreferences.Editor editor = preferences(app).edit()
                 .putString(KEY_PAIR_CODE, normalized)
-                .putLong(KEY_PAIRED_AT, System.currentTimeMillis());
+                .putLong(KEY_PAIRED_AT, System.currentTimeMillis())
+                .putString(DEVICE_ID, UUID.randomUUID().toString())
+                .putInt(DEVICE_ID_VERSION, 2);
         if (!normalized.equals(previousCode)) {
-            editor.remove(KEY_LAST_NTFY_ID);
+            editor.remove(KEY_LAST_NTFY_ID)
+                    .remove(KEY_LAST_NTFY_TIME)
+                    .remove(KEY_RELAY_LAST_FRAME_AT)
+                    .remove(KEY_RELAY_LAST_POLL_AT)
+                    .remove(SEEN_IDS)
+                    .remove(KEY_LAST_RECEIVED_ORIGIN)
+                    .remove(KEY_RESEND_RESULT_COUNT)
+                    .remove(KEY_RESEND_RESULT_AT)
+                    .remove(KEY_RESEND_REQUESTED_AT);
         }
         editor.apply();
         restart(app);
@@ -241,7 +365,11 @@ public final class SyncEngine {
         String previous = preferences.getString(KEY_RELAY_URL, DEFAULT_BASE_URL);
         SharedPreferences.Editor editor = preferences.edit().putString(KEY_RELAY_URL, value);
         if (!value.equals(previous)) {
-            editor.remove(KEY_LAST_NTFY_ID);
+            editor.remove(KEY_LAST_NTFY_ID)
+                    .remove(KEY_LAST_NTFY_TIME)
+                    .remove(KEY_RELAY_LAST_FRAME_AT)
+                    .remove(KEY_RELAY_LAST_POLL_AT)
+                    .remove(SEEN_IDS);
         }
         editor.apply();
         restart(app);
@@ -310,16 +438,31 @@ public final class SyncEngine {
     }
 
     static String getDeviceId(Context context) {
-        SharedPreferences preferences = preferences(init(context));
-        String id = preferences.getString(DEVICE_ID, "");
-        if (TextUtils.isEmpty(id)) {
-            id = UUID.randomUUID().toString();
-            preferences.edit().putString(DEVICE_ID, id).apply();
+        Context app = init(context);
+        synchronized (ID_LOCK) {
+            SharedPreferences preferences = preferences(app);
+            String id = preferences.getString(DEVICE_ID, "");
+            int version = preferences.getInt(DEVICE_ID_VERSION, 1);
+            if (TextUtils.isEmpty(id) || version < 2) {
+                id = UUID.randomUUID().toString();
+                preferences.edit()
+                        .putString(DEVICE_ID, id)
+                        .putInt(DEVICE_ID_VERSION, 2)
+                        .apply();
+            }
+            return id;
         }
-        return id;
     }
 
     static void publishLatestCaptureAsync(Context context) {
+        publishLatestCaptureInternal(context, false);
+    }
+
+    static void publishLatestCaptureManualAsync(Context context) {
+        publishLatestCaptureInternal(context, true);
+    }
+
+    private static void publishLatestCaptureInternal(Context context, boolean manualResend) {
         final Context app = init(context);
         final Config config = loadConfig(app);
         if (config == null) {
@@ -349,8 +492,10 @@ public final class SyncEngine {
             event.put("title", title);
             event.put("body", body);
             event.put("source_ts", capturedAt);
-            event.put("dedupe", dedupeKey("notify", packageName, slot, postTime));
-            enqueuePublish(app, config, event, "最近捕获的通知");
+            if (!manualResend) {
+                event.put("dedupe", dedupeKey("notify", packageName, slot, postTime, title, body));
+            }
+            enqueuePublish(app, config, event, manualResend ? "手动重发最近捕获的通知" : "最近捕获的通知");
         } catch (Throwable error) {
             setSendResult(app, false, shortError(error));
         }
@@ -405,15 +550,59 @@ public final class SyncEngine {
         }
         try {
             int slot = slotForKey(notificationKey);
+            String publishedTitle = limit(title, 100);
+            String publishedBody = limit(body, 500);
             JSONObject event = baseEvent(app, "notify", slot);
             event.put("pkg", packageName);
             event.put("app", appName);
             event.put("kind", kind);
-            event.put("title", limit(title, 100));
-            event.put("body", limit(body, 500));
+            event.put("title", publishedTitle);
+            event.put("body", publishedBody);
             event.put("source_ts", postTime > 0L ? postTime : System.currentTimeMillis());
-            event.put("dedupe", dedupeKey("notify", packageName, slot, postTime));
+            event.put("dedupe", dedupeKey("notify", packageName, slot, postTime,
+                    publishedTitle, publishedBody));
             enqueuePublish(app, config, event, "重新发送未读通知");
+        } catch (Throwable error) {
+            setSendResult(app, false, shortError(error));
+        }
+    }
+
+    static void publishRescannedBatchAsync(Context context, List<RescanItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        final Context app = init(context);
+        final Config config = loadConfig(app);
+        if (config == null) {
+            return;
+        }
+        try {
+            final int batchSize = 4;
+            for (int start = 0; start < items.size(); start += batchSize) {
+                int end = Math.min(items.size(), start + batchSize);
+                JSONArray array = new JSONArray();
+                for (int index = start; index < end; index++) {
+                    RescanItem item = items.get(index);
+                    int slot = slotForKey(item.notificationKey);
+                    String dedupeTitle = limit(item.title, 100);
+                    String dedupeBody = limit(item.body, 500);
+                    JSONObject object = new JSONObject();
+                    object.put("id", UUID.randomUUID().toString());
+                    object.put("pkg", item.packageName);
+                    object.put("app", item.appName);
+                    object.put("kind", item.kind);
+                    object.put("title", limit(item.title, 60));
+                    object.put("body", limit(item.body, 120));
+                    object.put("slot", slot);
+                    object.put("source_ts", item.postTime > 0L ? item.postTime : System.currentTimeMillis());
+                    object.put("dedupe", dedupeKey("notify", item.packageName, slot,
+                            item.postTime, dedupeTitle, dedupeBody));
+                    array.put(object);
+                }
+                JSONObject event = baseEvent(app, "notify_batch", 0);
+                event.put("items", array);
+                enqueuePublish(app, config, event, "批量重发未读通知");
+            }
         } catch (Throwable error) {
             setSendResult(app, false, shortError(error));
         }
@@ -430,7 +619,11 @@ public final class SyncEngine {
             enqueuePublish(app, config, event, "请求另一端重发未读通知");
             preferences(app).edit()
                     .putLong(KEY_RESEND_REQUESTED_AT, System.currentTimeMillis())
+                    .remove(KEY_RESEND_RESULT_COUNT)
+                    .remove(KEY_RESEND_RESULT_AT)
                     .apply();
+            disconnectActiveSubscription();
+            wakePoller(16_000L);
         } catch (Throwable error) {
             setSendResult(app, false, shortError(error));
         }
@@ -441,6 +634,22 @@ public final class SyncEngine {
                 .putInt(KEY_RESEND_COUNT, count)
                 .putLong(KEY_RESEND_HANDLED_AT, System.currentTimeMillis())
                 .apply();
+    }
+
+    static void publishResendResultAsync(Context context, String requestId, int count) {
+        final Context app = init(context);
+        final Config config = loadConfig(app);
+        if (config == null) {
+            return;
+        }
+        try {
+            JSONObject event = baseEvent(app, "resend_result", 0);
+            event.put("request_id", requestId == null ? "" : requestId);
+            event.put("count", count);
+            enqueuePublish(app, config, event, "回传重发结果");
+        } catch (Throwable error) {
+            setSendResult(app, false, shortError(error));
+        }
     }
 
     static boolean shouldSyncNotification(Context context, StatusBarNotification sbn) {
@@ -511,6 +720,23 @@ public final class SyncEngine {
         return "message";
     }
 
+    static boolean isRecallNotification(String packageName, String title, String body) {
+        if (!("com.tencent.mm".equals(packageName) || "com.tencent.mobileqq".equals(packageName))) {
+            return false;
+        }
+        String text = !TextUtils.isEmpty(body) ? body : title;
+        if (TextUtils.isEmpty(text)) {
+            return false;
+        }
+        text = text.trim();
+        if (text.length() > 80) {
+            return false;
+        }
+        return text.matches("^.{0,40}撤回了一条消息[。.!！]?$")
+                || text.matches("^消息已撤回[。.!！]?$")
+                || text.matches("^.{0,40}撤回了一条消息，请重新编辑[。.!！]?$");
+    }
+
     static int slotForKey(String key) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -525,12 +751,55 @@ public final class SyncEngine {
         }
     }
 
-    private static String dedupeKey(String type, String packageName, int slot, long postTime) {
-        return type + "|" + packageName + "|" + slot + "|" + postTime;
+    private static String dedupeKey(String type, String packageName, int slot, long postTime,
+                                    String title, String body) {
+        String fingerprint = "";
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(
+                    ((title == null ? "" : title) + "\u0000" + (body == null ? "" : body))
+                            .getBytes(StandardCharsets.UTF_8));
+            fingerprint = toHex(digest).substring(0, 16);
+        } catch (Throwable ignored) {
+            fingerprint = Integer.toHexString((String.valueOf(title) + "\u0000" + String.valueOf(body)).hashCode());
+        }
+        return type + "|" + packageName + "|" + slot + "|" + postTime + "|" + fingerprint;
     }
 
     static SharedPreferences preferences(Context context) {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static Config getActiveConfig(Context context) {
+        return loadConfig(init(context));
+    }
+
+    static String encryptPayload(SecretKey key, byte[] plaintext) throws Exception {
+        return encrypt(key, plaintext);
+    }
+
+    static String decryptPayload(SecretKey key, String encoded) throws Exception {
+        return decrypt(key, encoded);
+    }
+
+    static void processDecryptedPayload(Context app, String plaintext) {
+        synchronized (PROCESS_LOCK) {
+            try {
+                JSONObject payload = new JSONObject(plaintext);
+                String origin = payload.optString("origin", "");
+                if (TextUtils.isEmpty(origin) || origin.equals(getDeviceId(app))) {
+                    return;
+                }
+                String eventId = payload.optString("id", "");
+                String dedupe = payload.optString("dedupe", "");
+                String seenId = TextUtils.isEmpty(dedupe) ? eventId : dedupe;
+                if (TextUtils.isEmpty(seenId) || isSeen(app, origin, seenId)) {
+                    return;
+                }
+                handleIncomingEvent(app, payload);
+            } catch (Throwable ignored) {
+                // Malformed or differently paired direct event.
+            }
+        }
     }
 
     private static JSONObject baseEvent(Context context, String type, int slot) throws Exception {
@@ -562,6 +831,15 @@ public final class SyncEngine {
         try {
             byte[] plain = event.toString().getBytes(StandardCharsets.UTF_8);
             String ciphertext = encrypt(config.key, plain);
+            String eventId = event.optString("id", "");
+
+            // Always prefer the direct local channel when the peer is nearby.
+            // It avoids public ntfy quotas entirely and returns a real peer ACK.
+            if (DirectNotificationChannel.sendAndAwait(
+                    app, eventId, ciphertext, description, 700L)) {
+                return;
+            }
+
             URL url = new URL(config.baseUrl + "/" + config.topic);
             connection = (HttpURLConnection) url.openConnection();
             connection.setRequestMethod("POST");
@@ -578,19 +856,136 @@ public final class SyncEngine {
             int responseCode = connection.getResponseCode();
             if (responseCode < 200 || responseCode >= 300) {
                 String detail = readLimited(connection.getErrorStream(), 300);
+                if (responseCode == 429) {
+                    // Peer discovery may still be starting after joining a hotspot.
+                    sleepQuietly(800L);
+                    if (DirectNotificationChannel.sendAndAwait(
+                            app, eventId, ciphertext, description, 1000L)) {
+                        return;
+                    }
+                    if (detail.contains("42908")) {
+                        setSendState(app, "公共中继今日额度已用完",
+                                "同一公网 IP 每天 250 条；局域网直连未就绪，可等待额度恢复或使用自建中继");
+                    } else {
+                        setSendState(app, "中继限流", detail);
+                    }
+                    return;
+                }
                 throw new IllegalStateException("HTTP " + responseCode + (TextUtils.isEmpty(detail) ? "" : " " + detail));
             }
             readLimited(connection.getInputStream(), 500);
 
             SharedPreferences preferences = preferences(app);
             preferences.edit()
-                    .putString(KEY_LAST_SEND_STATE, "发送成功")
+                    .putString(KEY_LAST_SEND_STATE, "中继已接收")
                     .putString(KEY_LAST_SEND_DETAIL, description)
                     .putLong(KEY_LAST_SEND_AT, System.currentTimeMillis())
                     .putInt(KEY_SENT_COUNT, preferences.getInt(KEY_SENT_COUNT, 0) + 1)
                     .apply();
         } catch (Throwable error) {
             setSendResult(app, false, shortError(error));
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
+        }
+    }
+
+    private static void wakePoller(long boostMilliseconds) {
+        if (boostMilliseconds > 0L) {
+            pollBoostUntil = Math.max(pollBoostUntil, System.currentTimeMillis() + boostMilliseconds);
+        }
+        pollWakeRequested = true;
+        synchronized (POLL_WAKE_LOCK) {
+            POLL_WAKE_LOCK.notifyAll();
+        }
+    }
+
+    private static void pollLoop() {
+        while (true) {
+            synchronized (POLL_WAKE_LOCK) {
+                long now = System.currentTimeMillis();
+                Context waitContext = appContext;
+                long lastFrame = waitContext == null ? 0L
+                        : preferences(waitContext).getLong(KEY_RELAY_LAST_FRAME_AT, 0L);
+                boolean liveHealthy = lastFrame > 0L && now - lastFrame < 75_000L;
+                long waitMs;
+                if (pollWakeRequested) {
+                    waitMs = 0L;
+                } else if (now < pollBoostUntil) {
+                    waitMs = Math.min(4000L, pollBoostUntil - now);
+                } else {
+                    // Keep normal polling sparse so two phones on one hotspot
+                    // stay below ntfy's per-IP request budget.
+                    waitMs = liveHealthy ? 60_000L : 15_000L;
+                }
+                if (waitMs > 0L) {
+                    try {
+                        POLL_WAKE_LOCK.wait(waitMs);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                pollWakeRequested = false;
+            }
+
+            Context app = appContext;
+            if (app == null) {
+                sleepQuietly(1000L);
+                continue;
+            }
+            Config config = loadConfig(app);
+            if (config == null) {
+                continue;
+            }
+            SharedPreferences preferences = preferences(app);
+            String lastId = preferences.getString(KEY_LAST_NTFY_ID, "");
+            long pairedAt = preferences.getLong(KEY_PAIRED_AT, 0L);
+            if (TextUtils.isEmpty(lastId) && pairedAt <= 0L) {
+                continue;
+            }
+            String since = TextUtils.isEmpty(lastId)
+                    ? String.valueOf(Math.max(0L, pairedAt / 1000L - 1L))
+                    : lastId;
+
+            boolean ok = pollOnce(app, config, since);
+            long now = System.currentTimeMillis();
+            if (ok) {
+                preferences.edit().putLong(KEY_RELAY_LAST_POLL_AT, now).apply();
+                setRelayState(app, "已连接", "实时监听 + 轮询补取正常");
+            } else {
+                long lastFrame = preferences.getLong(KEY_RELAY_LAST_FRAME_AT, 0L);
+                if (lastFrame == 0L || now - lastFrame > 120_000L) {
+                    setRelayState(app, "连接异常", "轮询补取失败，正在自动重试");
+                }
+            }
+        }
+    }
+
+    private static boolean pollOnce(Context app, Config config, String since) {
+        HttpURLConnection connection = null;
+        try {
+            String urlText = config.baseUrl + "/" + config.topic + "/json?poll=1&since="
+                    + Uri.encode(since);
+            connection = (HttpURLConnection) new URL(urlText).openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(25_000);
+            connection.setRequestProperty("Accept", "application/x-ndjson");
+            connection.setRequestProperty("Cache-Control", "no-cache");
+            int responseCode = connection.getResponseCode();
+            if (responseCode != 200) {
+                return false;
+            }
+            BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    connection.getInputStream(), StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                processStreamLine(app, config, line);
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         } finally {
             if (connection != null) {
                 connection.disconnect();
@@ -613,6 +1008,7 @@ public final class SyncEngine {
             }
 
             HttpURLConnection connection = null;
+            int retryDelayMs = 3000;
             try {
                 String lastMessageId = preferences(app).getString(KEY_LAST_NTFY_ID, "");
                 String streamUrl = config.baseUrl + "/" + config.topic + "/json";
@@ -630,10 +1026,16 @@ public final class SyncEngine {
                 int responseCode = connection.getResponseCode();
                 if (responseCode != 200) {
                     String detail = readLimited(connection.getErrorStream(), 300);
+                    if (responseCode == 429) {
+                        retryDelayMs = 30_000;
+                    } else {
+                        retryDelayMs = 8000;
+                    }
                     throw new IllegalStateException("HTTP " + responseCode + (TextUtils.isEmpty(detail) ? "" : " " + detail));
                 }
 
-                setRelayState(app, "已连接", "正在监听加密主题");
+                retryDelayMs = 3000;
+                setRelayState(app, "已连接", "实时监听 + 轮询补取");
                 BufferedReader reader = new BufferedReader(new InputStreamReader(
                         connection.getInputStream(), StandardCharsets.UTF_8));
                 String line;
@@ -642,9 +1044,13 @@ public final class SyncEngine {
                 }
                 setRelayState(app, "连接已结束", "准备自动重连");
             } catch (Throwable error) {
-                if (activeSubscription == connection || activeSubscription == null) {
+                long lastPoll = preferences(app).getLong(KEY_RELAY_LAST_POLL_AT, 0L);
+                if (System.currentTimeMillis() - lastPoll < 35_000L) {
+                    setRelayState(app, "已连接", "实时流重连中，轮询补取正常");
+                } else if (activeSubscription == connection || activeSubscription == null) {
                     setRelayState(app, "连接异常", shortError(error));
                 }
+                retryDelayMs = Math.max(retryDelayMs, 5000);
             } finally {
                 if (activeSubscription == connection) {
                     activeSubscription = null;
@@ -653,7 +1059,7 @@ public final class SyncEngine {
                     connection.disconnect();
                 }
             }
-            sleepQuietly(3000L);
+            sleepQuietly(retryDelayMs);
         }
     }
 
@@ -661,36 +1067,64 @@ public final class SyncEngine {
         if (TextUtils.isEmpty(line)) {
             return;
         }
-        try {
-            JSONObject envelope = new JSONObject(line);
-            String event = envelope.optString("event", "");
-            if (!TextUtils.isEmpty(event) && !"message".equals(event)) {
-                return;
-            }
-            String message = envelope.optString("message", "");
-            if (TextUtils.isEmpty(message)) {
-                return;
-            }
-            String ntfyId = envelope.optString("id", "");
-            if (!TextUtils.isEmpty(ntfyId)) {
-                preferences(app).edit().putString(KEY_LAST_NTFY_ID, ntfyId).apply();
-            }
+        synchronized (PROCESS_LOCK) {
+            try {
+                JSONObject envelope = new JSONObject(line);
+                preferences(app).edit()
+                        .putLong(KEY_RELAY_LAST_FRAME_AT, System.currentTimeMillis())
+                        .apply();
+                String event = envelope.optString("event", "");
+                if (!TextUtils.isEmpty(event) && !"message".equals(event)) {
+                    return;
+                }
+                String message = envelope.optString("message", "");
+                if (TextUtils.isEmpty(message)) {
+                    return;
+                }
+                String ntfyId = envelope.optString("id", "");
+                long ntfyTime = envelope.optLong("time", 0L);
 
-            String plaintext = decrypt(config.key, message);
-            JSONObject payload = new JSONObject(plaintext);
-            String origin = payload.optString("origin", "");
-            if (TextUtils.isEmpty(origin) || origin.equals(getDeviceId(app))) {
-                return;
+                String plaintext = decrypt(config.key, message);
+                JSONObject payload = new JSONObject(plaintext);
+                String origin = payload.optString("origin", "");
+                if (TextUtils.isEmpty(origin)) {
+                    return;
+                }
+                if (origin.equals(getDeviceId(app))) {
+                    rememberNtfyId(app, ntfyId, ntfyTime);
+                    return;
+                }
+                String eventId = payload.optString("id", "");
+                String dedupe = payload.optString("dedupe", "");
+                String seenId = TextUtils.isEmpty(dedupe) ? eventId : dedupe;
+                if (TextUtils.isEmpty(seenId)) {
+                    return;
+                }
+                if (isSeen(app, origin, seenId)) {
+                    rememberNtfyId(app, ntfyId, ntfyTime);
+                    return;
+                }
+                handleIncomingEvent(app, payload);
+                rememberNtfyId(app, ntfyId, ntfyTime);
+            } catch (Throwable ignored) {
+                // Foreign topic noise or an event encrypted with a previous pairing code.
             }
-            String eventId = payload.optString("id", "");
-            String dedupe = payload.optString("dedupe", "");
-            String seenId = TextUtils.isEmpty(dedupe) ? eventId : dedupe;
-            if (TextUtils.isEmpty(seenId) || isSeen(app, origin, seenId)) {
-                return;
-            }
-            handleIncomingEvent(app, payload);
-        } catch (Throwable ignored) {
-            // Foreign topic noise or an event encrypted with a previous pairing code.
+        }
+    }
+
+    private static void rememberNtfyId(Context app, String ntfyId, long ntfyTime) {
+        if (TextUtils.isEmpty(ntfyId)) {
+            return;
+        }
+        SharedPreferences preferences = preferences(app);
+        long previousTime = preferences.getLong(KEY_LAST_NTFY_TIME, 0L);
+        String previousId = preferences.getString(KEY_LAST_NTFY_ID, "");
+        if (ntfyTime > previousTime || (ntfyTime == previousTime
+                && (TextUtils.isEmpty(previousId) || ntfyId.compareTo(previousId) >= 0))) {
+            preferences.edit()
+                    .putString(KEY_LAST_NTFY_ID, ntfyId)
+                    .putLong(KEY_LAST_NTFY_TIME, ntfyTime)
+                    .apply();
         }
     }
 
@@ -700,8 +1134,15 @@ public final class SyncEngine {
         int slot = payload.optInt("slot", 0);
         long now = System.currentTimeMillis();
         long sourceTs = payload.optLong("ts", now);
+        if ("resend_result".equals(type)) {
+            preferences(app).edit()
+                    .putInt(KEY_RESEND_RESULT_COUNT, payload.optInt("count", 0))
+                    .putLong(KEY_RESEND_RESULT_AT, now)
+                    .apply();
+            return;
+        }
         if ("resend_request".equals(type)) {
-            ProbeNotificationListener.resendActiveNotificationsAsync(app);
+            ProbeNotificationListener.resendActiveNotificationsAsync(app, eventId);
             return;
         }
         if ("dismiss".equals(type)) {
@@ -711,26 +1152,65 @@ public final class SyncEngine {
             if (manager != null) {
                 manager.cancel(mirrorNotificationId(slot));
             }
-            MessageHistoryStore.addReceivedDismiss(app, eventId, slot, packageName, appName, sourceTs, now);
             preferences(app).edit()
-                    .putString(KEY_LAST_RECEIVED_ACTION, "对方撤回了一条通知")
+                    .putString(KEY_LAST_RECEIVED_ACTION, "对方清除了通知")
                     .putString(KEY_LAST_RECEIVED_APP, appName)
                     .putLong(KEY_LAST_RECEIVED_AT, now)
                     .apply();
             return;
         }
+        if ("notify_batch".equals(type)) {
+            String origin = payload.optString("origin", "");
+            String originName = payload.optString("origin_name", "另一台手机");
+            JSONArray items = payload.optJSONArray("items");
+            if (items == null) {
+                return;
+            }
+            for (int index = 0; index < items.length(); index++) {
+                JSONObject item = items.optJSONObject(index);
+                if (item == null) {
+                    continue;
+                }
+                String itemEventId = item.optString("id", "");
+                String dedupe = item.optString("dedupe", "");
+                String seenId = TextUtils.isEmpty(dedupe) ? itemEventId : dedupe;
+                if (TextUtils.isEmpty(seenId) || isSeen(app, origin, seenId)) {
+                    continue;
+                }
+                handleIncomingNotify(app, item, originName, now);
+            }
+            return;
+        }
         if (!"notify".equals(type)) {
             return;
         }
+        handleIncomingNotify(app, payload, payload.optString("origin_name", "另一台手机"), now);
+    }
 
+    private static void handleIncomingNotify(Context app, JSONObject payload,
+                                             String originName, long now) {
+        String eventId = payload.optString("id", "");
+        int slot = payload.optInt("slot", 0);
         String appName = payload.optString("app", "未知应用");
         String packageName = payload.optString("pkg", "");
         String title = payload.optString("title", "");
         String body = payload.optString("body", "");
-        String originName = payload.optString("origin_name", "另一台手机");
         String kind = payload.optString("kind", "message");
-        long sourceTime = payload.optLong("source_ts", sourceTs);
+        long sourceTime = payload.optLong("source_ts", payload.optLong("ts", now));
         if (NotificationNoiseFilter.isNoiseStored(app, packageName, appName, title, body, kind)) {
+            return;
+        }
+        if (isRecallNotification(packageName, title, body)) {
+            NotificationManager manager = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) {
+                manager.cancel(mirrorNotificationId(slot));
+            }
+            MessageHistoryStore.addReceivedDismiss(app, eventId, slot, packageName, appName, sourceTime, now);
+            preferences(app).edit()
+                    .putString(KEY_LAST_RECEIVED_ACTION, "对方撤回了一条消息")
+                    .putString(KEY_LAST_RECEIVED_APP, appName)
+                    .putLong(KEY_LAST_RECEIVED_AT, now)
+                    .apply();
             return;
         }
         try {
@@ -940,6 +1420,14 @@ public final class SyncEngine {
     private static void setSendResult(Context context, boolean sending, String detail) {
         preferences(context).edit()
                 .putString(KEY_LAST_SEND_STATE, sending ? "正在发送" : "发送失败")
+                .putString(KEY_LAST_SEND_DETAIL, detail)
+                .putLong(KEY_LAST_SEND_AT, System.currentTimeMillis())
+                .apply();
+    }
+
+    private static void setSendState(Context context, String state, String detail) {
+        preferences(context).edit()
+                .putString(KEY_LAST_SEND_STATE, state)
                 .putString(KEY_LAST_SEND_DETAIL, detail)
                 .putLong(KEY_LAST_SEND_AT, System.currentTimeMillis())
                 .apply();

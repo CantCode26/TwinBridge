@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.3.5
+
+- Added encrypted direct LAN/hotspot notification delivery with peer acknowledgements, bypassing public ntfy quotas when devices are nearby.
+- Added network-change detection to replace stale ntfy streams immediately after switching to or from a hotspot.
+- Added adaptive polling, batched unread-notification resend, and HTTP 429 backoff for shared-IP networks.
+- Added in-page operation receipts for relay delivery, refresh requests, unread scans, and polling.
+- Stopped treating ordinary notification removal as a message recall; legacy false recall records are cleaned automatically.
+- Added content-fingerprint deduplication, device-ID rotation on upgrade/re-pair, and real rescanned-unread recovery.
+
 ## 3.3.0
 
 - Added a custom device communication name in the Device page (blank restores REDMI/HONOR defaults).
