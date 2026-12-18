@@ -4,11 +4,11 @@
 
 **两台 Android 手机之间的加密通知同步与附近文件直传工具**
 
-<a href="https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk">
-  <img alt="下载最新版 APK v3.3.0" src="https://img.shields.io/badge/⬇️_下载最新版_APK-v3.3.0-0D8B80?style=for-the-badge" />
+<a href="https://github.com/CantCode26/TwinBridge/releases/download/v3.3.5/TwinBridge-v3.3.5.apk">
+  <img alt="下载最新版 APK v3.3.5" src="https://img.shields.io/badge/⬇️_下载最新版_APK-v3.3.5-0D8B80?style=for-the-badge" />
 </a>
 
-[⬇️ 直接下载 APK](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk) · [GitHub Releases](../../releases/latest) · [SHA-256 校验值](dist/SHA256SUMS.txt) · [MIT License](LICENSE)
+[⬇️ 直接下载 APK](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.5/TwinBridge-v3.3.5.apk) · [GitHub Releases](../../releases/latest) · [SHA-256 校验值](dist/SHA256SUMS.txt) · [MIT License](LICENSE)
 
 </div>
 
@@ -62,16 +62,16 @@
 
 ## 下载与安装
 
-### 最新版本：TwinBridge v3.3.0
+### 最新版本：TwinBridge v3.3.5
 
-**➡️ [下载 TwinBridge-v3.3.0.apk（GitHub Release 直链）](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk)**
+**➡️ [下载 TwinBridge-v3.3.5.apk（GitHub Release 直链）](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.5/TwinBridge-v3.3.5.apk)**
 
 点击上面的 Release 直链会直接开始下载 APK，不再先打开 GitHub 的文件预览页面。也可以在 [GitHub Releases](../../releases/latest) 中查看全部版本。
 
 - 包名：`com.twobridge.probe`
 - 最低系统：Android 6.0（API 23）
-- 文件大小：约 98 KB
-- SHA-256：`23e022d92b31cd1cf82b7d55e82f7eb6ed070501f0f6bb52a34e1e4aab7f520f`
+- 文件大小：约 103 KB
+- SHA-256：`2b14ea8ba6a02c8a84c17e7e5bb1cc150b25d434178c83b145a399fc305822f4`
 - 校验文件：[dist/SHA256SUMS.txt](dist/SHA256SUMS.txt)
 
 下载 APK 后，在两台 Android 手机上分别安装。首次安装需要允许系统浏览器或文件管理器“安装未知应用”。
