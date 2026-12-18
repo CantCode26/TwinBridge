@@ -9,6 +9,7 @@ build/
 app/build/
 **/build/
 *.apk
+!dist/*.apk
 *.aab
 *.idsig
 *.apks

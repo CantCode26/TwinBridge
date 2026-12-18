@@ -1,68 +1,162 @@
+<div align="center">
+
 # 双桥 TwinBridge
 
-双桥是一个面向两台 Android 手机的个人互传工具：把微信、QQ、短信和来电提醒加密同步到另一台手机，并在同一个 Wi‑Fi 或手机热点下直接、加密地传输文件。
+**两台 Android 手机之间的加密通知同步与附近文件直传工具**
 
-项目使用原生 Android Java API 实现，不依赖 Google Play 服务、AndroidX、Compose 或原生 `.so` 库，最低支持 Android 6.0（API 23）。
+<a href="dist/TwinBridge-v3.3.0.apk">
+  <img alt="下载最新版 APK v3.3.0" src="https://img.shields.io/badge/⬇️_下载最新版_APK-v3.3.0-0D8B80?style=for-the-badge" />
+</a>
 
-## 功能
+[直接下载 APK](dist/TwinBridge-v3.3.0.apk) · [SHA-256 校验值](dist/SHA256SUMS.txt) · [MIT License](LICENSE)
 
-- **加密通知同步**：通过可替换的 ntfy 兼容中继传输端到端加密的通知事件。
-- **消息与来电**：支持微信、QQ、系统默认短信应用和 `CATEGORY_CALL` 来电通知。
-- **三级消息浏览**：通知页板块 → 最多 10 张一级卡片 → 微信/QQ 同一会话内最多 10 条消息。
-- **撤回记录**：原消息与“撤回消息”动作分别保存。
-- **噪音过滤**：自动过滤权限提示、系统服务、常驻通知、进度条和非消息类系统通知。
-- **手动补发**：接收端可请求另一端重新扫描通知栏中的未读通知并重发，重复事件自动去重。
-- **附近文件直传**：同一局域网或手机热点下自动发现设备，使用 AES‑GCM 分块认证加密传输文件，支持多文件队列和进度/速度显示。
-- **自定义设备名**：设备页可以设置最多 24 个字符的通讯名字；留空恢复默认的 `REDMI` / `HONOR` 名称。
-- **后台守护**：前台服务、监听心跳、看门狗、自动重绑、开机恢复和电池优化入口。
+</div>
 
-## 当前边界
+> [!WARNING]
+> **这是一个处于早期阶段的意向调查项目，目前还比较不完整。**
+>
+> 当前版本主要用于验证“Android 双机通知同步 + 附近文件直传”是否真的有需求，图标、UI、兼容性、稳定性和文档都还有很大的完善空间。
+>
+> 欢迎在 [Issues](../../issues) 提出你的使用场景、功能需求或改进建议，也非常欢迎提交 Pull Request 一起开发。**如果你使用苹果或华为 HarmonyOS NEXT，也欢迎在 Issue 中表达需求**；如果需求足够多，后续可以尝试探索其他平台。
 
-- 这是个人设备间同步工具，不是即时通信软件的替代品，也没有经过第三方安全审计。
-- 公共 `https://ntfy.sh` 只适合验证和个人使用，不提供 SLA；国内网络质量取决于运营商。
-- 文件传输目前只支持同一 Wi‑Fi 或手机热点，尚未实现 Wi‑Fi Direct 无路由器直连、蓝牙传输、断点续传和蜂窝文件中转。
-- 来电只同步通知，不能接听、挂断或转接原通话。
-- 刷新补发只扫描通知栏中仍未清除的通知；已经清除的通知不会重新发送。
-- 部分厂商会限制后台服务。请按设备页提示关闭电池优化并允许自启动/后台活动；“强行停止”后需要手动重新打开应用。
+> [!IMPORTANT]
+> **适用范围：Android 手机之间。** 当前支持 Android 6.0 及以上版本，已在 Android 10（HONOR）与 Android 16（REDMI / 澎湃 OS 3）真机上验证。暂不支持 iOS、HarmonyOS NEXT、Windows 或 macOS 客户端。
 
-## 环境要求
+## 这个项目解决什么问题
 
-- 两台 Android 6.0（API 23）及以上手机，建议 Android 10 及以上。
-- 通知同步需要联网，默认使用 `https://ntfy.sh`，也可以换成 HTTPS 的 ntfy 兼容自建服务。
-- 文件直传需要两台手机连接同一个 Wi‑Fi，或一台手机开启热点、另一台连接热点。
+当你同时使用两台 Android 手机，却缺少统一的系统级互传协议时，消息提醒和文件往往需要在两台设备之间来回切换。双桥尝试用同一个应用打通两件事：
 
-## 安装与使用
+- 把一台手机上的重要通知加密同步到另一台手机；
+- 在两台手机连接同一 Wi‑Fi 或手机热点时直接、加密地传输文件。
 
-1. 在两台手机安装同一个 APK。
-2. 打开应用，授予通知权限并开启“通知使用权/通知监听”。
-3. 按系统提示关闭电池优化，并在荣耀/小米等设备上允许自启动和后台活动。
-4. 在“设备”页生成配对码，通过可信方式发送给另一台手机并输入同一组配对码。
-5. 两台手机都显示中继“已连接”后，在“通知”页发送端到端测试消息。
-6. 文件传输：两台手机连接同一网络，进入“文件”页，等待附近设备出现后选择文件发送。接收文件保存在系统“下载/TwinBridge”。
+项目不依赖 root、Google Play 服务或厂商私有协议，也不申请读取短信数据库、联系人或通话记录。
 
-配对码等同于密码。不要把它发送到公开群聊或截图到公共网络。
+## 主要功能
 
-## 构建
+- **加密通知同步**：支持微信、QQ、系统默认短信应用和系统来电通知。
+- **消息镜像与撤回**：在另一台手机显示镜像通知，并记录原消息与撤回动作。
+- **按需补发**：接收端可以请求另一端重新扫描未读通知并重发，避免网络短暂中断造成漏收。
+- **噪音过滤**：自动剔除权限调用提示、常驻服务卡片和其他系统噪音。
+- **附近文件直传**：同一局域网或手机热点下自动发现设备，支持多文件队列、进度、速度和完整性校验。
+- **后台守护**：前台同步服务、心跳与看门狗，尽量降低国产系统清理后台造成的漏消息。
+- **自定义设备名**：可以把设备通讯名字改成自己喜欢的名称。
+- **原生轻量实现**：纯 Android Java API，无第三方运行时依赖，无原生 `.so` 库，安装包不到 100 KB。
 
-需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。
+## 界面截图
+
+<p align="center">
+  <img src="docs/screenshots/notifications.jpg" width="30%" alt="通知同步页面" />
+  &nbsp;
+  <img src="docs/screenshots/file-transfer.jpg" width="30%" alt="文件直传页面" />
+  &nbsp;
+  <img src="docs/screenshots/device-settings.jpg" width="30%" alt="设备和配对页面" />
+</p>
+<p align="center">
+  <sub>通知同步 · 文件直传 · 设备与中继（配对码、局域网地址和中继地址已打码）</sub>
+</p>
+
+## 下载与安装
+
+### 最新版本：TwinBridge v3.3.0
+
+**➡️ [下载 TwinBridge-v3.3.0.apk](dist/TwinBridge-v3.3.0.apk)**
+
+- 包名：`com.twobridge.probe`
+- 最低系统：Android 6.0（API 23）
+- 文件大小：约 98 KB
+- SHA-256：`23e022d92b31cd1cf82b7d55e82f7eb6ed070501f0f6bb52a34e1e4aab7f520f`
+- 校验文件：[dist/SHA256SUMS.txt](dist/SHA256SUMS.txt)
+
+下载 APK 后，在两台 Android 手机上分别安装。首次安装需要允许系统浏览器或文件管理器“安装未知应用”。
+
+## 快速开始
+
+1. 在两台手机安装同一个 APK，并打开应用。
+2. 按提示授予通知权限，并在系统设置中开启“通知使用权 / 通知监听”。
+3. 关闭电池优化，允许应用自启动和后台活动；荣耀和小米设备建议在最近任务中锁定应用。
+4. 进入“设备”页，一台手机生成配对码，另一台输入同一组配对码。
+5. 两台手机都显示中继“已连接”后，可以在“通知”页发送测试消息。
+6. 文件传输时，让两台手机连接同一个 Wi‑Fi，或一台开热点、另一台连接热点，然后在“文件”页选择附近设备并发送文件。接收到的文件保存在系统“下载/TwinBridge”。
+
+> 配对码相当于密码，请不要发送到公开群聊或公开截图。
+
+## 网络与安全原理
+
+### 通知同步：应用层端到端加密
+
+通知同步默认使用公共 `ntfy.sh` 作为消息中继，也可以改成任何 HTTPS 的 ntfy 兼容自建服务。中继只负责转发和短暂缓存消息，不参与密钥保存。
+
+```text
+16 位配对码
+   ├─ SHA-256 域分离 → 随机样式的 ntfy 主题
+   └─ PBKDF2-HMAC-SHA256（120,000 次）→ 256 位 AES 密钥
+
+通知事件 → AES-256-GCM 加密 → ntfy 中继 → 另一台手机解密
+```
+
+- 通知标题、正文、应用信息和设备名字都会在手机上先加密，再发送给中继。
+- 中继只能看到派生主题、消息时间、大小和密文，无法直接读取通知内容。
+- 每个事件使用随机 96 位 GCM nonce，并带有认证标签，篡改后的密文会被拒绝。
+- PBKDF2-HMAC-SHA256 使用跨版本一致的实现，Android 6 到 Android 16+ 会派生出相同的密钥。
+- 应用不申请 `READ_SMS`、`RECEIVE_SMS`、`READ_CONTACTS`、`READ_PHONE_STATE` 或通话记录权限；短信和来电来自系统通知层。
+
+### 文件直传：文件不经过中继
+
+- 配对码相同的两台手机会在局域网内通过 UDP 广播互相发现。
+- 文件通过手机之间的 TCP 连接直接传输，不经过 `ntfy`，也不消耗蜂窝流量。
+- 每次传输使用随机盐和配对码派生临时 AES 会话密钥，文件按 256 KB 分块进行 AES-GCM 认证加密。
+- 接收端校验分块认证标签和字节数，完成后才把文件发布到系统“下载/TwinBridge”。
+
+### 安全边界
+
+- 当前采用共享配对码的对称模型，知道配对码的人可以解密或伪造该配对的消息。
+- 局域网发现广播会在当前局域网暴露设备通讯名、IP 地址和截断的配对指纹。
+- 公共 `ntfy.sh` 不提供 SLA，国内不同运营商的实际连通性可能不同；对稳定性有要求时建议部署自己的 HTTPS ntfy 兼容服务。
+- 项目尚未经过独立安全审计。后续计划升级为扫码交换设备公钥、Android Keystore 和密钥轮换。
+
+更详细的设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 和 [SECURITY.md](SECURITY.md)。
+
+## 当前还不完整的地方
+
+这个仓库首先是一次需求调查和可运行原型验证。现阶段仍存在以下不足：
+
+- 应用图标、配色、排版和交互仍在持续调整，欢迎设计和 UI 贡献。
+- 文件传输目前只支持同一 Wi‑Fi 或手机热点，尚未实现无路由器的 Wi‑Fi Direct、蓝牙传输、断点续传和蜂窝网络文件中转。
+- 来电同步仅支持通知提醒，不能远程接听、挂断或转接原通话。
+- 配对方式仍是共享配对码，尚未升级为扫码公钥配对。
+- 不同厂商系统的后台限制、通知样式和来电通知实现存在差异，需要更多真机测试和反馈。
+- 目前仅支持两台 Android 手机；如果苹果、华为 HarmonyOS NEXT 用户需求较多，后续可以尝试探索。
+
+## 参与调查与贡献
+
+即使你暂时不写代码，也可以通过以下方式参与：
+
+- 在 [Issues](../../issues) 说明你的手机型号、系统版本和使用场景；
+- 提出你最希望增加的功能，例如 Wi‑Fi Direct、蓝牙互传、更多通知应用、扫码配对、续航优化等；
+- 反馈图标、UI 和交互建议；
+- 提交 Pull Request，直接参与功能开发或机型适配。
+
+开发与提交规范见 [CONTRIBUTING.md](CONTRIBUTING.md)。提交日志或截图前，请隐藏配对码、个人通知、IP 地址和中继地址。
+
+## 从源码构建
+
+需要 JDK 17、Android SDK Platform 35、Build Tools 35.0.0。
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
-./gradlew assembleDebug
+./gradlew lintDebug assembleDebug
 ```
 
 Windows：
 
 ```powershell
 $env:ANDROID_HOME = "C:\path\to\android-sdk"
-.\gradlew.bat assembleDebug
+.\gradlew.bat lintDebug assembleDebug
 ```
 
 Debug APK 输出到 `app/build/outputs/apk/debug/`。
 
-### 签名 Release
-
-仓库不包含任何签名密钥。请通过环境变量或 Gradle 属性提供自己的密钥：
+Release 签名通过环境变量提供，仓库不会包含任何签名密钥：
 
 ```bash
 export TWINBRIDGE_KEYSTORE=/secure/path/release.p12
@@ -72,52 +166,22 @@ export TWINBRIDGE_KEY_PASSWORD=your-key-password
 ./gradlew assembleRelease
 ```
 
-如果未提供密钥，`assembleRelease` 会生成未签名 APK。切勿把 `.jks`、`.keystore`、`.p12`、密码或带有个人配对码的状态文件提交到 Git。
-
-## 权限说明
-
-| 权限 | 用途 |
-| --- | --- |
-| 通知使用权（系统特殊权限） | 读取允许同步的通知，并镜像另一台手机的通知 |
-| `POST_NOTIFICATIONS`（Android 13+） | 显示前台守护通知、镜像通知和传输结果 |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | 连接通知中继 |
-| `ACCESS_WIFI_STATE` / `CHANGE_WIFI_MULTICAST_STATE` | 局域网广播发现附近设备 |
-| `FOREGROUND_SERVICE*` | 保持监听、中继和附近传输 |
-| `RECEIVE_BOOT_COMPLETED` | 重启后尝试恢复前台守护 |
-| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | 引导用户关闭电池优化 |
-
-应用不申请 `READ_SMS`、`RECEIVE_SMS`、`READ_CONTACTS`、`READ_PHONE_STATE` 或通话记录权限。短信和来电只从系统通知层读取。
-
-## 安全与隐私
-
-- 配对码通过 PBKDF2‑HMAC‑SHA256（120,000 次）派生 ntfy 主题和 256 位 AES 密钥；该算法不依赖新系统版本的 JCE Provider，在 Android 6 到 Android 16+ 上结果一致。
-- 通知事件使用 AES‑256‑GCM 加密。公共中继可以看到派生主题、收发时间和密文大小，不能读取标题或正文。
-- 局域网文件使用配对码和每次连接的随机盐派生会话密钥，每个 256 KB 分块单独进行 AES‑GCM 认证加密。
-- 局域网发现广播会暴露设备通讯名字、局域网地址和配对指纹；配对指纹不能直接还原配对码。
-- 当前采用共享配对码的对称模型，适合个人验证。生产级身份认证应升级为扫码交换设备公钥、非对称密钥交换、Android Keystore 和密钥轮换。
-
-更多设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)，安全问题见 [SECURITY.md](SECURITY.md)。
-
 ## 项目结构
 
 ```text
 app/src/main/java/com/twobridge/probe/
-  ProbeActivity.java              三页主界面与历史卡片交互
-  ProbeNotificationListener.java  通知监听、心跳、未读通知重发
+  ProbeActivity.java              三页主界面与消息历史交互
+  ProbeNotificationListener.java  通知监听、心跳和未读通知重发
   NotificationNoiseFilter.java    系统噪音过滤
-  SyncEngine.java                 配对、KDF、ntfy 中继与通知镜像
-  MessageHistoryStore.java        本机/接收历史与去重数据
-  DirectTransferEngine.java       局域网发现与加密 TCP 文件传输
+  SyncEngine.java                 配对、密钥派生、中继与通知镜像
+  MessageHistoryStore.java        本地与接收历史记录
+  DirectTransferEngine.java       局域网发现与加密文件传输
   ProbeGuardService.java          前台同步服务
   ProbeWatchdogReceiver.java      定时看门狗
-  ProbeBootReceiver.java          开机/更新恢复
+  ProbeBootReceiver.java          开机与更新恢复
 ```
 
-包名 `com.twobridge.probe` 和 `Probe*` 组件名属于早期原型的兼容标识，升级时保留它们可以继承已经授予的通知监听权限。
-
-## 贡献
-
-欢迎提交 Issue 和 Pull Request。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。提交日志、截图或调试信息前，请删除配对码、真实通知内容、设备标识、IP 地址和个人中继地址。
+包名 `com.twobridge.probe` 与 `Probe*` 组件名保留了早期原型的名称，用于兼容已经授予的通知监听权限。
 
 ## 许可证
 

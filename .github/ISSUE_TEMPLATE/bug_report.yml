@@ -1,0 +1,42 @@
+name: 问题反馈
+description: 报告安装、通知同步、后台存活或文件传输问题
+title: "[问题] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请删除日志和截图中的配对码、真实通知内容、IP 地址和中继地址。
+  - type: input
+    id: version
+    attributes:
+      label: 双桥版本
+      placeholder: v3.3.0
+    validations:
+      required: true
+  - type: textarea
+    id: devices
+    attributes:
+      label: 设备与系统版本
+      placeholder: 两台手机的型号、系统版本和 Android 版本
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: 请使用无害测试消息说明操作顺序
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果与实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充信息
+      description: 可附上已打码的截图或错误提示

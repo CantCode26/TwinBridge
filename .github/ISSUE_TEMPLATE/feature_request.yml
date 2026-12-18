@@ -1,0 +1,42 @@
+name: 功能需求 / 意向调查
+description: 告诉我们你的设备、使用场景，以及希望双桥支持的功能
+title: "[需求] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢参与双桥的需求调查！请勿在 Issue 中填写真实配对码、通知正文、IP 地址或个人中继地址。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你的使用场景
+      description: 你希望在哪些手机之间同步什么内容？
+      placeholder: 例如：两台 Android 手机之间同步微信和短信，并希望支持 Wi-Fi Direct 文件传输。
+    validations:
+      required: true
+  - type: textarea
+    id: requested
+    attributes:
+      label: 希望增加或改进的功能
+      placeholder: 功能、交互、图标、UI 或其他建议
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: 设备与系统
+      placeholder: 例如：REDMI / 澎湃 OS 3 / Android 16，HONOR / Magic UI 4 / Android 10
+  - type: dropdown
+    id: platform_interest
+    attributes:
+      label: 你还希望支持哪些平台？
+      multiple: true
+      options:
+        - 仅 Android
+        - HarmonyOS NEXT
+        - iOS
+        - Windows
+        - macOS
+        - Linux
