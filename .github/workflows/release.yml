@@ -1,0 +1,38 @@
+name: Publish APK Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify APK package and checksum
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          apk="dist/TwinBridge-v${version}.apk"
+          test -f "$apk"
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          apk="dist/TwinBridge-v${version}.apk"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$apk" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$apk" \
+              --title "TwinBridge ${GITHUB_REF_NAME}" \
+              --generate-notes \
+              --latest
+          fi

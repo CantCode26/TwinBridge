@@ -4,11 +4,11 @@
 
 **两台 Android 手机之间的加密通知同步与附近文件直传工具**
 
-<a href="dist/TwinBridge-v3.3.0.apk">
+<a href="https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk">
   <img alt="下载最新版 APK v3.3.0" src="https://img.shields.io/badge/⬇️_下载最新版_APK-v3.3.0-0D8B80?style=for-the-badge" />
 </a>
 
-[直接下载 APK](dist/TwinBridge-v3.3.0.apk) · [SHA-256 校验值](dist/SHA256SUMS.txt) · [MIT License](LICENSE)
+[⬇️ 直接下载 APK](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk) · [GitHub Releases](../../releases/latest) · [SHA-256 校验值](dist/SHA256SUMS.txt) · [MIT License](LICENSE)
 
 </div>
 
@@ -59,7 +59,9 @@
 
 ### 最新版本：TwinBridge v3.3.0
 
-**➡️ [下载 TwinBridge-v3.3.0.apk](dist/TwinBridge-v3.3.0.apk)**
+**➡️ [下载 TwinBridge-v3.3.0.apk（GitHub Release 直链）](https://github.com/CantCode26/TwinBridge/releases/download/v3.3.0/TwinBridge-v3.3.0.apk)**
+
+点击上面的 Release 直链会直接开始下载 APK，不再先打开 GitHub 的文件预览页面。也可以在 [GitHub Releases](../../releases/latest) 中查看全部版本。
 
 - 包名：`com.twobridge.probe`
 - 最低系统：Android 6.0（API 23）
